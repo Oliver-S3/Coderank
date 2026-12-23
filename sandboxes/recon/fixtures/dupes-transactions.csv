@@ -1,0 +1,4 @@
+id,date,amount,currency,description
+DP1,2026-04-01,12.00,USD,identical desc
+DP2,2026-04-01,12.00,USD,identical desc
+DP3,2026-04-02,7.50,USD,unique row

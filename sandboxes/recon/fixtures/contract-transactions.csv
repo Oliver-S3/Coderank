@@ -1,0 +1,3 @@
+id,date,amount,currency,description
+C1,2026-06-10,25.00,USD,matched payment
+C2,2026-06-12,10.00,USD,unmatched payment

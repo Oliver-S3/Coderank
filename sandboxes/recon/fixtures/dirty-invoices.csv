@@ -1,0 +1,2 @@
+﻿id,issued,due,amount,currency,customer,memo
+DI1,2026-01-04,2026-02-04,100.00,USD,acme,dirty batch

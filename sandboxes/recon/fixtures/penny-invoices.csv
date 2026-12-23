@@ -1,0 +1,2 @@
+id,issued,due,amount,currency,customer,memo
+PI1,2026-01-01,2026-02-01,10.00,USD,acme,penny batch

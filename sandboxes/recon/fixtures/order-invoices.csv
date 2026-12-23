@@ -1,0 +1,3 @@
+id,issued,due,amount,currency,customer,memo
+OI1,2026-01-10,2026-02-10,40.00,USD,acme,small
+OI2,2026-01-20,2026-02-20,60.00,USD,acme,big

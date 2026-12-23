@@ -1,0 +1,3 @@
+id,date,amount,currency,description
+BT1,2026-01-02,25.00,USD,ok row
+BT2,03/04/2026,15.00,USD,iso-format row

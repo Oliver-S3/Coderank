@@ -1,0 +1,32 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# --- Runtime state (lives on the serving host, not versioned) ---
+# records/ holds generated run output: bench/perf JSON, logs, sandbox logs,
+# and vendored benchmark fixtures. The leaderboard reads it at runtime; it is
+# deliberately NOT committed so the repo stays code-only.
+records/
+state.json
+.coderank.lock
+*.partial.jsonl
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# --- Local config & secrets (NEVER publish) ---
+# model_meta.json maps aliases to internal hosts; targets.json stores saved
+# endpoints + API keys the UI writes at runtime. Ship model_meta.example.json
+# instead and let each user run `tools/model_meta.py` to build their own.
+model_meta.json
+targets.json
+HANDOFF.md
+dashboard.png
+*.log

@@ -1,0 +1,16 @@
+{
+  "_comment": "Copy to model_meta.json and edit, or run `python tools/model_meta.py` to auto-probe your own LiteLLM router + serving engines. Entries with \"manual\": true are never overwritten by a probe. api_base/checkpoint/quant below are placeholders.",
+  "models": {
+    "example-coderank-alias": {
+      "api_base": "http://127.0.0.1:8000/v1",
+      "checkpoint": "Example-Model-7B",
+      "params": "7B",
+      "quant": "Q4_K_M",
+      "engine": "llama.cpp",
+      "ctx": 32768,
+      "served": "example-model-7b",
+      "manual": true
+    }
+  },
+  "updated": null
+}
