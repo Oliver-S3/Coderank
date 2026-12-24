@@ -15,15 +15,19 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parent.parent
 
 FAKE_BENCH = """#!/bin/bash
+ORIG=("$@")
+if [ -n "${FAKE_ARGS_FILE:-}" ]; then printf '%s\\n' "${ORIG[@]}" > "$FAKE_ARGS_FILE"; fi
 SAVE=""
 RESUME=""
 PACK=""
+REPEAT=1
 MODE="${FAKE_MODE:-ok}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --save-json) SAVE="$2"; shift 2 ;;
     --resume) RESUME="$2"; shift 2 ;;
     --pack) PACK="$2"; shift 2 ;;
+    --repeat) REPEAT="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -33,19 +37,22 @@ fi
 if [ -n "$RESUME" ]; then rm -f "$RESUME"; fi
 if [ -z "$PACK" ]; then PACK="instructfollow-15"; fi
 if [ -n "${FAKE_FAIL_PACK:-}" ] && [ "$FAKE_FAIL_PACK" = "$PACK" ]; then MODE="down"; fi
-python3 - "$SAVE" "$MODE" "$PACK" <<'PY'
+python3 - "$SAVE" "$MODE" "$PACK" "$REPEAT" <<'PY'
 import json, sys
-save, mode, pack = sys.argv[1], sys.argv[2], sys.argv[3]
+save, mode, pack, repeat = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 stop = None
 if mode == "down":
     stop = {"reason": "endpoint_down"}
 json.dump({
     "mode": "custom",
+    "repeat": repeat,
     "thinking_enabled": False,
     "thinking_mode": "pack-defaults",
     "packs": [{"pack_id": pack, "passed": 5, "total": 15,
                "status": "ok" if mode == "ok" else "endpoint-down",
-               "stop": stop}],
+               "stop": stop,
+               "variance": ({"repeat": repeat, "mean": 0.5, "std": 0.1}
+                            if repeat > 1 else None)}],
 }, open(save, "w"))
 PY
 if [ "$MODE" = "down" ]; then exit 5; fi
@@ -100,6 +107,9 @@ class TestRunnerIntegration(unittest.TestCase):
         self.assertEqual(record["thinking"], "off")
         self.assertEqual(record["bench"]["packs"][0]["passed"], 5)
         self.assertFalse(record.get("journal"))
+        self.assertIn("provenance", record)
+        self.assertEqual(record["provenance"]["passes"], 1)
+        self.assertEqual(len(record["provenance"]["bench_digest"]), 64)
 
     def test_resume_derives_paths_and_suite(self):
         records_dir = self.root / "records"
@@ -171,6 +181,28 @@ class TestRunnerIntegration(unittest.TestCase):
         result = self._run("fake-model", "--suite", "not-a-suite")
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown bundle suite", result.stderr)
+
+    def test_passes_translates_to_benchlocal_repeat(self):
+        args_file = self.root / "args.txt"
+        result = self._run("fake-model", "--pack", "security-injection-14",
+                           "--passes", "3",
+                           extra_env={"FAKE_ARGS_FILE": str(args_file)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = args_file.read_text().splitlines()
+        self.assertIn("security-injection-14", argv)
+        self.assertIn("--repeat", argv)
+        self.assertEqual(argv[argv.index("--repeat") + 1], "3")
+        self.assertNotIn("--passes", argv)
+        records = [path for path in (self.root / "records").glob("*fake-model.json")
+                   if not path.name.endswith("-bench.json")]
+        self.assertEqual(len(records), 1)
+        record = json.loads(records[0].read_text())
+        self.assertEqual(record["provenance"]["passes"], 3)
+
+    def test_invalid_passes_exits_2(self):
+        result = self._run("fake-model", "--quick", "--passes", "0")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--passes", result.stderr)
 
     def test_lock_prevents_concurrent_runs(self):
         # Hold the lock file with flock in a child, then try to run.

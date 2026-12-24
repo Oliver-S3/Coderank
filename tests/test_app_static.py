@@ -117,5 +117,28 @@ class NoBareModuleHelpers(unittest.TestCase):
                              f"{relative}: use the module alias, e.g. cd.foo()")
 
 
+class CacheKeyParameters(unittest.TestCase):
+    """Streamlit silently drops args whose names start with `_` from cache keys.
+
+    The record signature must therefore be a normal argument, or a long-lived
+    dashboard never notices new records / a changed scoring version.
+    """
+
+    def test_cached_functions_do_not_use_underscore_signature(self):
+        tree = ast.parse((ROOT / "app.py").read_text())
+        found = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if node.name not in {"load_records_cached", "analytics_cached"}:
+                continue
+            found = True
+            self.assertTrue(node.args.args)
+            self.assertFalse(
+                node.args.args[0].arg.startswith("_"),
+                f"{node.name}: cache-key argument must not start with '_'")
+        self.assertTrue(found, "cached analytics functions not found")
+
+
 if __name__ == "__main__":
     unittest.main()
