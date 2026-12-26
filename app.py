@@ -1297,11 +1297,11 @@ with tab_capability:
             "Passes": row.get("passes", 1),
             "Est %": (round(row["est_avg"], 1) if provisional else "—"),
             "Coverage": f"{row['coverage']}/{row['coverage_total']}",
+            "Prompt-injection flag": cd.security_flag_text(
+                row.get("security_flag")),
             "Runs": runs_label(row["model"]) or "—",
             "Suite (latest)": row["suite"],
             "Thinking": row["thinking"],
-            "Prompt-injection flag": cd.security_flag_text(
-                row.get("security_flag")),
             "Last run": row["last_ts"],
         }
         for pack in capability["pack_names"]:
