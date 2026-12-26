@@ -162,6 +162,7 @@ class TestReconFallbackIntegration(unittest.TestCase):
         packs = {call["pack"] for call in self._calls(log)}
         self.assertNotIn("recon-app-11", packs)
         self.assertIn("aider-polyglot-30", packs)
+        self.assertIn("security-injection-14", packs)
 
     def test_explicit_no_thinking_bypasses_probe(self):
         result = self._run(
