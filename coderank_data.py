@@ -1510,6 +1510,93 @@ def find_journal(
     return None
 
 
+def pack_has_results(bench: dict | None) -> bool:
+    """True when a per-pack bench sidecar actually produced scored scenarios."""
+    for pack in (bench or {}).get("packs") or []:
+        try:
+            if int(pack.get("total") or 0) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+_BUNDLE_PACK_RE = re.compile(
+    r"^(?P<base>.+)-pack(?P<index>\d+)-(?P<pack>.+)-bench\.json$"
+)
+
+
+def recoverable_bundles(root: str | Path) -> list[dict]:
+    """Incomplete bundles whose top-level record was never written.
+
+    A bundle interrupted before its merge leaves only per-pack sidecars.  If
+    at least two survive and line up with exactly one bundle suite, synthesize
+    the incomplete record that the existing ``--resume-bundle`` path needs.
+    """
+    root = Path(root)
+    groups: dict[str, dict[int, str]] = {}
+    for path in sorted(root.glob("*.json")):
+        match = _BUNDLE_PACK_RE.match(path.name)
+        if not match:
+            continue
+        base = match.group("base")
+        if (root / f"{base}.json").exists():
+            continue
+        groups.setdefault(base, {})[int(match.group("index"))] = match.group("pack")
+
+    found: list[dict] = []
+    for base, observed in sorted(groups.items()):
+        if len(observed) < 2:
+            continue
+        candidates = []
+        for suite, packs in BUNDLE_SUITES.items():
+            if all(
+                1 <= index <= len(packs) and packs[index - 1] == pack
+                for index, pack in observed.items()
+            ):
+                candidates.append((suite, packs))
+        if len(candidates) != 1:
+            continue
+        suite, packs = candidates[0]
+        model = base[20:]
+        if not model:
+            continue
+        completed = 0
+        for index, pack in observed.items():
+            bench_path = root / f"{base}-pack{index}-{pack}-bench.json"
+            try:
+                bench = json.loads(bench_path.read_text())
+            except Exception:
+                continue
+            if pack_has_results(bench):
+                completed += 1
+        found.append({
+            "model": model,
+            "ts": base[:19],
+            "suite": suite,
+            "bench_rc": 2,
+            "expected_packs": len(packs),
+            "completed_packs": completed,
+            "incomplete": True,
+            "bench": {"bundle": suite, "packs": []},
+            "_recovered": True,
+            "_path": str(root / f"{base}.json"),
+        })
+    return found
+
+
+def ensure_bundle_record(root: str | Path, record: dict) -> Path:
+    """Materialize the top-level record a recovered bundle is missing."""
+    path = Path(root) / f"{record.get('ts')}-{record.get('model')}.json"
+    if not path.exists():
+        payload = {
+            key: value for key, value in record.items()
+            if key not in ("_recovered", "_path")
+        }
+        path.write_text(json.dumps(payload, indent=2) + "\n")
+    return path
+
+
 def interrupted_runs(root: str | Path) -> list[dict]:
     """Journals for runs that stopped early and can be resumed."""
     found: list[dict] = []

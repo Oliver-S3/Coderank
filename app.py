@@ -358,6 +358,7 @@ st_state = load_state()
 running = bool(st_state.get("pid")) and pid_alive(st_state["pid"])
 _records_sig = _records_signature()
 records = load_records_cached(_records_sig)
+recovered_bundles = cd.recoverable_bundles(RECORDS)
 interrupted = cd.interrupted_runs(RECORDS)
 active_journal = st_state.get("journal")
 if active_journal:
@@ -562,7 +563,7 @@ with st.sidebar:
     incomplete_bundles = [
         record for record in records
         if record.get("incomplete") and (record.get("bench") or {}).get("bundle")
-    ]
+    ] + recovered_bundles
     if incomplete_bundles:
         bundle_labels = [
             f"{record.get('model')} · {record.get('suite')} · "
@@ -578,7 +579,7 @@ with st.sidebar:
         if st.button("⏵ Resume bundle (skip finished packs)", disabled=running,
                      key="side_resume_bundle_go"):
             record = incomplete_bundles[chosen_bundle]
-            path = str(RECORDS / f"{record.get('ts')}-{record.get('model')}.json")
+            path = str(cd.ensure_bundle_record(RECORDS, record))
             error = start_run(record.get("model"), ["--resume-bundle", path],
                               endpoint, api_key,
                               f"bundle resume: {record.get('suite')}")
@@ -778,7 +779,7 @@ if failed_runs:
         resumable = [
             record for record in failed_runs
             if record.get("incomplete") and (record.get("bench") or {}).get("bundle")
-        ]
+        ] + recovered_bundles
         if resumable:
             labels = [
                 f"{record.get('model')} · {record.get('suite')} · "
@@ -797,7 +798,7 @@ if failed_runs:
             if st.button("⏵ Resume bundle (skip finished packs)", disabled=running,
                          key="resume_bundle_go"):
                 record = resumable[pick]
-                path = str(RECORDS / f"{record.get('ts')}-{record.get('model')}.json")
+                path = str(cd.ensure_bundle_record(RECORDS, record))
                 error = start_run(record.get("model"), ["--resume-bundle", path],
                                   endpoint, api_key,
                                   f"bundle resume: {record.get('suite')}")

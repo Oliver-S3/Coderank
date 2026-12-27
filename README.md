@@ -28,7 +28,9 @@ endpoints.
 - **One command per model** — `./coderank.sh <model>` runs a full suite and writes a
   self-contained JSON record; the dashboard reads the `records/` folder at runtime.
 - **Live progress + resume** — pack/scenario counters, partial score and a log tail stream
-  from the runner's incremental journal; a stopped run can be resumed.
+  from the runner's incremental journal; a stopped run can be resumed. A bundle that dies
+  before its merge can be reconstructed from the surviving per-pack results, so the UI
+  reruns only packs that produced no usable result.
 - **Fleet scorecards** — any model vs. the fleet best, per pack and per speed metric, with
   capability / coding-agent / speed ranks.
 - **Artificial-Analysis-style charts** — ranked bar charts and over-time trends, with a
@@ -108,7 +110,14 @@ Drop more records in and the charts update on refresh.
 ./coderank.sh <litellm-model> --pack security-injection-14
 ./coderank.sh <litellm-model> --quick --passes 3    # 3 passes per scenario -> 95% CI band
 ./coderank.sh <litellm-model> --resume records/<ts>-<model>-bench.json.partial.jsonl
+./coderank.sh <litellm-model> --resume-bundle records/<ts>-<model>.json
 ```
+
+`--resume-bundle` skips packs that already produced usable results and reruns the missing
+or empty ones. If the original bundle was interrupted before the top-level record was
+written, the dashboard reconstructs that record from the per-pack sidecars. HumanEval runs
+with streaming and a 1800s turn timeout; a retried Aider batch gets a 5400s cap because
+Aider is agent-owned and its batch clock is the only timeout knob that applies.
 
 `--passes N` (also accepted as benchlocal's `--repeat N`) repeats every scenario N
 times. With 2+ passes, benchlocal reports per-pack repeat variance and Coderank propagates
@@ -155,7 +164,9 @@ Known-contaminated recon packs are excluded from scores rather than counted as z
   `security-injection-14` at the end as an unscored risk flag.
 - **Live progress** from the runner's journal — pack x/y, scenario i/n, partial score, current
   pack, log tail.
-- **Resume** picker for interrupted runs (the journal survives a stopped run).
+- **Resume** pickers for interrupted runs and incomplete bundles. A surviving journal
+  resumes one pack; a bundle record resumes the remaining packs and skips completed or
+  finished ones.
 - **Model scorecard** — focus model vs. fleet best per pack and per speed metric, plus
   95% bands and a "within noise" note when a rival sits inside the combined interval.
   If the model ran the injection pack, its attack/benign arm counts and risk flag are
