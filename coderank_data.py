@@ -1660,7 +1660,11 @@ def run_artifacts(root: str | Path, record: dict) -> list[Path]:
     stamp, model = record.get("ts"), record.get("model")
     if not stamp or not model:
         return []
-    prefix = f"{stamp}-{model}"
+    # A resumed pack-level record carries the pack suffix in `ts`, while its
+    # files use the on-disk stem as the prefix. Prefer that stem when we have a
+    # record path; fall back to the timestamp/model join for synthetic records.
+    prefix = (Path(record["_path"]).stem if record.get("_path")
+              else f"{stamp}-{model}")
     found = []
     for path in sorted(root.glob(f"{prefix}*")):
         if not path.is_file():

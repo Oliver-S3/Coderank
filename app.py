@@ -748,7 +748,7 @@ if interrupted:
         st.caption("Deleting removes the .partial.jsonl journals (and orphaned "
                    ".log/.bench.json side files); merged records are never touched.")
 
-failed_runs = [record for record in records if cd.is_failed(record)]
+failed_runs = [record for record in records if cd.is_failed(record)] + recovered_bundles
 if failed_runs:
     with st.expander(f"❌ Failed / incomplete runs ({len(failed_runs)}) — not ranked"):
         rows = []
@@ -779,7 +779,7 @@ if failed_runs:
         resumable = [
             record for record in failed_runs
             if record.get("incomplete") and (record.get("bench") or {}).get("bundle")
-        ] + recovered_bundles
+        ]
         if resumable:
             labels = [
                 f"{record.get('model')} · {record.get('suite')} · "

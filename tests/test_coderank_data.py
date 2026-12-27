@@ -963,6 +963,22 @@ class TestTrashRuns(unittest.TestCase):
             self.assertTrue((tmp / cd.TRASH_DIRNAME / "20261217T160000"
                              / "2026-12-17T12:04:42-lane-a.json").exists())
 
+    def test_record_path_prefix_handles_resumed_pack_record(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            prefix = "2026-12-26T16:28:56-lane-a-pack6-humaneval-plus-30"
+            for name in (f"{prefix}.json",
+                         f"{prefix}-perf.json",
+                         f"{prefix}-pack6-humaneval-plus-30-bench.json"):
+                (tmp / name).write_text("{}")
+            record = {"ts": prefix, "model": "lane-a",
+                      "_path": str(tmp / f"{prefix}.json")}
+            found = {path.name for path in cd.run_artifacts(tmp, record)}
+            self.assertEqual(len(found), 3)
+            self.assertIn(f"{prefix}.json", found)
+            self.assertIn(f"{prefix}-perf.json", found)
+
     def test_missing_run_is_skipped_not_an_error(self):
         import tempfile
         with tempfile.TemporaryDirectory() as t:
@@ -1182,6 +1198,24 @@ class TestRecoverableBundles(unittest.TestCase):
             (root / f"{base}-pack1-toolcall-15-bench.json").write_text(
                 json.dumps(self._bench("toolcall-15", 15)))
             self.assertEqual(cd.recoverable_bundles(root), [])
+
+    def test_recovered_bundle_artifacts_can_be_trashed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = "2026-01-01T00:00:00-demo-model"
+            files = {
+                f"{base}-pack1-toolcall-15-bench.json": self._bench("toolcall-15", 15),
+                f"{base}-pack2-bugfind-15-bench.json": self._bench("bugfind-15", 15),
+            }
+            for name, bench in files.items():
+                (root / name).write_text(json.dumps(bench))
+            found = cd.recoverable_bundles(root)
+            self.assertEqual(len(found), 1)
+            moved = cd.trash_runs(root, found, when="20260101T000000")
+            self.assertEqual(len(moved), 2)
+            self.assertEqual(cd.recoverable_bundles(root), [])
+            self.assertTrue((root / cd.TRASH_DIRNAME / "20260101T000000"
+                             / f"{base}-pack1-toolcall-15-bench.json").exists())
 
 
 class TestProvenance(unittest.TestCase):
