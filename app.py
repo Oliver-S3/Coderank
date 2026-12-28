@@ -63,6 +63,9 @@ st.set_page_config(page_title="Coderank", page_icon="🧭", layout="wide")
 
 # Hover tooltips are CSS-only (no native title= attribute): they are part of
 # the element, so a Streamlit rerun cannot leave an orphaned popup floating.
+# Streamlit's automatic dark theme does not expose theme options to the app,
+# so chart text also needs a browser-level override. In particular, Altair's
+# value labels otherwise remain #31333f on the dark chart background.
 TIP_CSS = """
 <style>
 .cr-tip { position: relative; cursor: help; opacity: .75;
@@ -74,6 +77,11 @@ TIP_CSS = """
   padding: 6px 9px; border-radius: 6px; font-size: .78rem; line-height: 1.35;
   color: #fafafa; background: #0e1117; border: 1px solid #444;
   box-shadow: 0 4px 14px rgba(0,0,0,.5); pointer-events: none;
+}
+@media (prefers-color-scheme: dark) {
+  [data-testid="stCaptionContainer"] { color: #c9c5be !important; }
+  .vega-embed svg text { fill: #edebe8 !important; }
+  .cr-tip { opacity: 1; }
 }
 </style>
 """
