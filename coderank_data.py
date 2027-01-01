@@ -759,6 +759,11 @@ def suite_help_text() -> str:
         + f" · {bundle_scenario_count('coding-quick')} scenarios · needs Docker"
         " · sequential bundle (~25-30 min)"
     )
+    lines.append(
+        "**speed** — baseline_api.py only (32K prefill/decode + 2-stream, no "
+        "benchmark packs; ~1–3 min) · updates the Speed ranking, History speed "
+        "line and dashboard PNG"
+    )
     lines.append("**custom** — one pack from the full list below")
     return "  \n".join(lines)
 
@@ -1068,6 +1073,16 @@ def is_scored(record: dict) -> bool:
     return not is_failed(record)
 
 
+def is_perf_only(record: dict) -> bool:
+    """A speed-probe-only record (suite ``perf``).
+
+    It feeds the Speed ranking and the speed-over-time chart from its ``perf``
+    block, but carries no benchmark packs — so it never changes capability,
+    coding, coverage, digest filtering, or the failed-run list.
+    """
+    return record.get("suite") == "perf"
+
+
 # --------------------------------------------------------------------------
 # ranking
 # --------------------------------------------------------------------------
@@ -1181,14 +1196,21 @@ def capability_table(records: list[dict]) -> dict:
 def speed_table(records: list[dict]) -> dict:
     """Speed metrics from the latest perf probe per model."""
     latest: dict[str, dict] = {}
+    latest_bench: dict[str, dict] = {}
     for record in records:
+        model = record.get("model", "?")
         if perf_metrics(record.get("perf")):
-            latest[record.get("model", "?")] = record
+            latest[model] = record
+        if is_scored(record):
+            latest_bench[model] = record
 
     rows: list[dict] = []
     for model, record in latest.items():
         metrics = perf_metrics(record.get("perf"))
-        efficiency = bench_efficiency(record.get("bench"))
+        # A speed-only probe (suite "perf") has no bench block, so take the
+        # cost-efficiency columns from the latest scored benchmark run.
+        efficiency = bench_efficiency(
+            (latest_bench.get(model) or {}).get("bench"))
         rows.append({
             "model": model,
             "decode_32k": metrics.get("decode@prefill_decode_32k"),

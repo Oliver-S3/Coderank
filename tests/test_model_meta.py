@@ -107,5 +107,57 @@ class ManualOverrides(unittest.TestCase):
             self.assertNotIn("probed", entry)
 
 
+class MachineFor(unittest.TestCase):
+    meta = {"models": {
+        "qwen38-flash-4x3090": {"api_base": "http://10.0.0.5:8090/v1"},
+        "qwen4-35b-a3b-v100": {"api_base": "http://10.0.0.9:8096/v1"},
+        "by-name": {"api_base": "http://gpu-box.local:8888/v1"},
+        "manual": {"api_base": "http://10.0.0.5:8090/v1",
+                   "machine": "gpu-box-1 (hand-set)"},
+        "no-endpoint": {},
+    }}
+
+    def test_reverse_dns_groups_by_hostname(self):
+        resolver = {"10.0.0.5": "gpu-box-1", "10.0.0.9": "gpu-box-2"}.get
+        self.assertEqual(mm.machine_for("qwen38-flash-4x3090", self.meta, resolver),
+                         "gpu-box-1 (10.0.0.5)")
+        self.assertEqual(mm.machine_for("qwen4-35b-a3b-v100", self.meta, resolver),
+                         "gpu-box-2 (10.0.0.9)")
+
+    def test_unresolvable_ip_falls_back_to_ip(self):
+        self.assertEqual(mm.machine_for("qwen38-flash-4x3090", self.meta,
+                                        lambda ip: None),
+                         "10.0.0.5")
+
+    def test_hostname_api_base_used_as_is(self):
+        self.assertEqual(mm.machine_for("by-name", self.meta, lambda ip: "x"),
+                         "gpu-box.local")
+
+    def test_manual_machine_wins(self):
+        self.assertEqual(mm.machine_for("manual", self.meta, lambda ip: "x"),
+                         "gpu-box-1 (hand-set)")
+
+    def test_no_endpoint_is_unknown(self):
+        self.assertEqual(mm.machine_for("no-endpoint", self.meta), "unknown")
+        self.assertEqual(mm.machine_for("ghost", self.meta), "unknown")
+
+
+class Archived(unittest.TestCase):
+    meta = {"models": {
+        "old": {"archived": True, "archived_at": "2026-01-01T00:00:00"},
+        "live": {},
+        "ghost": {"archived": False},
+    }}
+
+    def test_is_archived(self):
+        self.assertTrue(mm.is_archived("old", self.meta))
+        self.assertFalse(mm.is_archived("live", self.meta))
+        self.assertFalse(mm.is_archived("ghost", self.meta))
+        self.assertFalse(mm.is_archived("missing", self.meta))
+
+    def test_archived_models(self):
+        self.assertEqual(mm.archived_models(self.meta), ["old"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,7 @@ Thumbs.db
 # instead and let each user run `tools/model_meta.py` to build their own.
 model_meta.json
 targets.json
+prefs.json
 HANDOFF.md
 dashboard.png
 *.log

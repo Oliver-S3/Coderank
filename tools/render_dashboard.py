@@ -103,8 +103,26 @@ def fit_text(draw, text: str, font, max_px: int) -> str:
     return text[:low] + "…"
 
 
-def build_image() -> Image.Image:
-    records = [r for r in cd.load_records("records") if cd.is_scored(r)]
+def build_image(machine: str | None = None, top_n: int | None = None,
+                include_archived: bool = False) -> Image.Image:
+    """Render the dashboard, honouring the app's filter bar.
+
+    ``machine`` is a mm.machine_for() label (or None for all), ``top_n``
+    caps the Intelligence and Speed panels after ranking, and archived
+    aliases are dropped unless ``include_archived``.
+    """
+    meta_all = mm.load_meta()
+
+    def _visible(model: str) -> bool:
+        if not include_archived and mm.is_archived(model, meta_all):
+            return False
+        return machine is None or mm.machine_for(model, meta_all) == machine
+
+    # Scored records drive intelligence/coding/heatmap; speed probes (suite
+    # "perf") are not scored but still update the Speed panel.
+    visible = [r for r in cd.load_records("records")
+               if _visible(r.get("model", "?"))]
+    records = [r for r in visible if cd.is_scored(r)]
     latest: dict[str, dict[str, float]] = {}
     meta: dict[str, dict[str, dict]] = {}
     last_pack: dict[tuple[str, str], dict] = {}
@@ -146,16 +164,21 @@ def build_image() -> Image.Image:
 
     coding_by_model = {row["model"]: row
                        for row in cd.coding_rank(records, capability)["rows"]}
-    speed_by_model = {row["model"]: row for row in cd.speed_table(records)["rows"]}
+    speed_by_model = {row["model"]: row for row in cd.speed_table(visible)["rows"]}
     models = [row["model"] for row in cap]  # capability ranking order
     meta = mm.load_meta()
 
     def identity_label(model: str) -> str:
         """checkpoint + quant actually served behind this alias, or ''."""
         return mm.identity(model, meta, brief=True)
-    speed_models = [m for m in models
+    # any visible model with a decode probe — including speed-only records
+    # for models that have no capability score yet
+    speed_models = [m for m in speed_by_model
                     if (speed_by_model.get(m, {}).get("decode_32k") or 0) > 0]
     speed_models.sort(key=lambda m: -(speed_by_model[m]["decode_32k"] or 0))
+    if top_n:
+        models = models[:top_n]
+        speed_models = speed_models[:top_n]
 
     # measure the widest label once so nothing is clipped
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
@@ -281,9 +304,17 @@ def build_image() -> Image.Image:
     d.text((50, 20), "Coderank — intelligence, speed, and per-pack scores",
            font=F_TITLE, fill=INK)
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    filters = []
+    if machine:
+        filters.append(f"machine: {machine}")
+    if top_n:
+        filters.append(f"top {top_n}")
+    if include_archived:
+        filters.append("including archived")
+    filter_bits = (" · " + " · ".join(filters)) if filters else ""
     d.text((50, 66), f"latest scored run per pack · rendered {stamp} · "
                      f"{len(models)} models, {len(PACK_ORDER)} packs "
-                     "(green = high pass rate)",
+                     f"(green = high pass rate){filter_bits}",
            font=F_TEXT, fill=MUTED)
 
     # ---------------- intelligence ----------------
@@ -302,6 +333,8 @@ def build_image() -> Image.Image:
     intel = sorted(cap, key=lambda row: (-shown_avg[row["model"]],
                                         not row.get("official"),
                                         row["model"]))
+    if top_n:
+        intel = intel[:top_n]
     top = max(shown_avg.values())
     for i, row in enumerate(intel):
         y = rows_y0 + i * row_h
@@ -408,17 +441,28 @@ def build_image() -> Image.Image:
     return img
 
 
-def render_bytes() -> bytes:
+def render_bytes(machine: str | None = None, top_n: int | None = None,
+                 include_archived: bool = False) -> bytes:
     """PNG bytes for the Streamlit download button."""
     import io
 
     buffer = io.BytesIO()
-    build_image().save(buffer, format="PNG")
+    build_image(machine=machine, top_n=top_n,
+                include_archived=include_archived).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
 def main() -> None:
-    img = build_image()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--machine", default=None,
+                        help="mm.machine_for() label, e.g. 'gpu-box-1 (10.0.0.5)'")
+    parser.add_argument("--top", type=int, default=None, help="cap the panels at N models")
+    parser.add_argument("--include-archived", action="store_true")
+    args = parser.parse_args()
+    img = build_image(machine=args.machine, top_n=args.top,
+                      include_archived=args.include_archived)
     img.save(OUT)
     print("wrote", OUT, img.size)
 

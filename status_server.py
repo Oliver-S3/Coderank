@@ -18,7 +18,7 @@ STATE = ROOT / "state.json"
 PORT = int(os.environ.get("CODERANK_STATUS_PORT", "8503"))
 ESTIMATES = {
     "quick": 900, "medium": 1800, "full": 3300, "reasoning": 3600,
-    "coding-agent": 11700, "coding-quick": 1700,
+    "coding-agent": 11700, "coding-quick": 1700, "perf": 150,
     "pack:toolcall-15": 120, "pack:instructfollow-15": 240,
     "pack:structoutput-15": 300, "pack:dataextract-15": 300,
     "pack:reasonmath-15": 600, "pack:humaneval-plus-30": 600,
@@ -92,6 +92,34 @@ def _journal_for_state(state: dict) -> Path | None:
 
 
 def current_from_state(state: dict) -> dict | None:
+    started_epoch = _started_epoch(state.get("started"))
+    elapsed = (round(time.time() - started_epoch)
+               if started_epoch is not None else None)
+    # A speed-only probe (suite "perf") has no journal: it is a single
+    # baseline_api.py process. Show a time-estimate card while it runs.
+    if state.get("suite") == "perf":
+        expected = ESTIMATES.get("perf", 180)
+        frac = (min(max(elapsed / expected, 0.02), 0.97)
+                if elapsed is not None else None)
+        return {
+            "model": state.get("model"),
+            "suite": "perf",
+            "mode": "perf",
+            "started": state.get("started"),
+            "elapsed_s": elapsed,
+            "expected_s": expected,
+            "timed": frac is not None,
+            "progress": round(frac, 4) if frac is not None else None,
+            "packs_total": None,
+            "packs_done": None,
+            "current_pack": None,
+            "scenario_index": None,
+            "scenario_total": None,
+            "scenarios_done": 0,
+            "partial_passed": None,
+            "partial_total": None,
+            "pack_ids": [],
+        }
     journal = _journal_for_state(state)
     if journal is None:
         return None
@@ -212,10 +240,14 @@ def records_summary() -> dict:
         return _records_cache["data"]
     records = load_records()
     scored = [r for r in records if cd.is_scored(r)]
+    perf_only = [r for r in records if cd.is_perf_only(r)]
+    bench_records = [r for r in records if not cd.is_perf_only(r)]
     data = {
         "last": summarize(scored[-1]) if scored else None,
+        "last_perf": summarize(perf_only[-1]) if perf_only else None,
         "runs": len(scored),
-        "failed_runs": len(records) - len(scored),
+        "perf_runs": len(perf_only),
+        "failed_runs": len(bench_records) - len(scored),
         "partial_runs": sum(1 for r in scored if cd.partial_packs(r)),
         "budget_limited_runs": sum(1 for r in scored if cd.budget_limited_packs(r)),
     }

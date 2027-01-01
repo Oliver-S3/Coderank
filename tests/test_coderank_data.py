@@ -443,6 +443,45 @@ class TestSpeed(unittest.TestCase):
         records = [make_record("a", "t1", [("p", 1, 1)])]
         self.assertEqual(cd.speed_table(records)["rows"], [])
 
+    def test_perf_only_record_updates_speed_not_scores(self):
+        bench = make_record("a", "t1", [("p", 1, 1)],
+                            perf=perf_block(decode=50))
+        probe = {"model": "a", "ts": "t2", "suite": "perf", "bench_rc": 0,
+                 "bench": {}, "perf": perf_block(decode=90)}
+        records = [bench, probe]
+        self.assertTrue(cd.is_perf_only(probe))
+        self.assertFalse(cd.is_scored(probe))
+        self.assertFalse(cd.is_perf_only(bench))
+        # speed takes the newer perf-only probe ...
+        rows = {row["model"]: row for row in cd.speed_table(records)["rows"]}
+        self.assertEqual(rows["a"]["decode_32k"], 90)
+        self.assertEqual(rows["a"]["last_ts"], "t2")
+        # ... while capability still sees only the scored benchmark run
+        cap = cd.capability_table(records)
+        self.assertEqual(len(cap["rows"]), 1)
+        self.assertEqual(cap["rows"][0]["last_ts"], "t1")
+        self.assertEqual(cap["rows"][0]["runs"], 1)
+
+    def test_perf_only_keeps_cost_efficiency_from_bench_run(self):
+        bench = make_record(
+            "a", "t1",
+            [{"pack_id": "p", "passed": 2, "total": 4, "duration_s": 4.0,
+              "tokens": {"total_tokens": 800}}],
+            perf=perf_block(decode=50))
+        probe = {"model": "a", "ts": "t2", "suite": "perf", "bench_rc": 0,
+                 "bench": {}, "perf": perf_block(decode=90)}
+        rows = cd.speed_table([bench, probe])["rows"]
+        self.assertEqual(rows[0]["decode_32k"], 90)
+        self.assertEqual(rows[0]["tokens_per_solved"], 400.0)
+        self.assertEqual(rows[0]["seconds_per_solved"], 2.0)
+
+    def test_perf_only_alone_is_not_failed(self):
+        probe = {"model": "a", "ts": "t2", "suite": "perf", "bench_rc": 0,
+                 "bench": {}, "perf": perf_block(decode=90)}
+        self.assertFalse(cd.is_scored(probe))
+        self.assertTrue(cd.is_perf_only(probe))
+        self.assertEqual(cd.capability_table([probe])["rows"], [])
+
 
 class TestFocus(unittest.TestCase):
     def test_head_to_head(self):
@@ -846,12 +885,12 @@ class TestDeleteInterrupted(unittest.TestCase):
         import tempfile
         from pathlib import Path as P
         path = P(tempfile.mkdtemp()) / "targets.json"
-        cd.save_target(path, "spark-1", "http://127.0.0.1:8889/v1",
+        cd.save_target(path, "gpu-box-1", "http://127.0.0.1:8889/v1",
                        "sk-local", ["qwen3.8-flash-next"], model="qwen3.8-flash-next")
-        cd.save_target(path, "SPARK-1", "http://127.0.0.1:8890/v1", "k2")
+        cd.save_target(path, "GPU-BOX-1", "http://127.0.0.1:8890/v1", "k2")
         targets = cd.load_targets(path)
         self.assertEqual(len(targets), 1)
-        self.assertEqual(targets[0]["name"], "SPARK-1")
+        self.assertEqual(targets[0]["name"], "GPU-BOX-1")
         self.assertEqual(targets[0]["endpoint"], "http://127.0.0.1:8890/v1")
         self.assertEqual(targets[0]["api_key"], "k2")
 

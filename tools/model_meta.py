@@ -33,6 +33,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
+import socket
+
 import requests
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -286,6 +288,64 @@ def refresh(models: list[str] | None = None,
     return meta
 
 
+# ------------------------------------------------------------------ machine / archive
+
+def _reverse_dns(ip: str) -> str | None:
+    """Hostname for an IP via reverse DNS, or None (cached: DNS is slow)."""
+    try:
+        return socket.gethostbyaddr(ip)[0]
+    except Exception:
+        return None
+
+
+def machine_for(alias: str, meta: dict | None = None,
+                resolver=None) -> str:
+    """The machine an alias is served from, as a stable grouping label.
+
+    Priority: a hand-set ``machine`` in model_meta.json (e.g. when DNS lies),
+    then the reverse-DNS hostname of the LiteLLM ``api_base`` host, then the
+    bare IP/hostname. The label is ``hostname (ip)`` when both exist and
+    differ, so the group is recognisable either way. Models with no known
+    endpoint group as ``unknown`` instead of crashing the UI.
+    """
+    entry = (meta or load_meta()).get("models", {}).get(alias) or {}
+    if entry.get("machine"):
+        return str(entry["machine"])
+    host = ""
+    api_base = entry.get("api_base") or ""
+    if api_base:
+        host = urlparse(api_base).hostname or ""
+    if not host:
+        return str(entry.get("host") or "unknown")
+    resolve = resolver or _reverse_dns
+    hostname = resolve(host) if _is_ip(host) else None
+    if hostname and hostname != host:
+        return f"{hostname} ({host})"
+    return hostname or host
+
+
+def _is_ip(host: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def is_archived(alias: str, meta: dict | None = None) -> bool:
+    """Archived models stay in the records (History / Run detail) but drop
+    out of every current ranking and the dashboard PNG by default."""
+    entry = (meta or load_meta()).get("models", {}).get(alias) or {}
+    return bool(entry.get("archived"))
+
+
+def archived_models(meta: dict | None = None) -> list[str]:
+    return sorted(alias for alias, entry in
+                  ((meta or load_meta()).get("models", {}) or {}).items()
+                  if entry.get("archived"))
+
+
 # ------------------------------------------------------------------ display
 
 _HARDWARE = re.compile(
@@ -347,18 +407,31 @@ def main() -> int:
     setp.add_argument("--params")
     setp.add_argument("--quant")
     setp.add_argument("--note")
+    setp.add_argument("--machine", help="override the reverse-DNS machine label")
+    setp.add_argument("--archive", action="store_true",
+                      help="retire from current rankings (records kept)")
+    setp.add_argument("--unarchive", action="store_true")
     args = parser.parse_args()
 
     if args.cmd == "set":
         meta = load_meta()
-        entry = meta["models"].setdefault(args.model, {"manual": True})
-        entry["manual"] = True
-        for key in ("checkpoint", "params", "quant", "note"):
+        entry = meta["models"].setdefault(args.model, {})
+        for key in ("checkpoint", "params", "quant", "note", "machine"):
             value = getattr(args, key)
             if value:
                 entry[key] = value
+        if any(getattr(args, k) for k in ("checkpoint", "params", "quant", "note", "machine")):
+            entry["manual"] = True
+        if args.archive:
+            entry["archived"] = True
+            entry["archived_at"] = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        if args.unarchive:
+            entry.pop("archived", None)
+            entry.pop("archived_at", None)
         save_meta(meta)
-        print(f"{args.model}: {identity(args.model, meta)}")
+        print(f"{args.model}: {identity(args.model, meta)}"
+              f"  machine={machine_for(args.model, meta)}"
+              f"  archived={is_archived(args.model, meta)}")
         return 0
 
     meta = refresh(write=not args.do_print,

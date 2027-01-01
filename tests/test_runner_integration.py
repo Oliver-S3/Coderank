@@ -63,6 +63,26 @@ FULL_PACK_IDS = ["toolcall-15", "instructfollow-15", "structoutput-15",
                  "dataextract-15", "reasonmath-15", "bugfind-15",
                  "hermesagent-20", "cli-40"]
 
+FAKE_PERF_PY = """#!/bin/bash
+# stands in for the coderank venv python: args are
+# baseline_api.py <base> <model> <out.json> ...
+OUT="$4"
+MODEL="$3"
+python3 - "$OUT" "$MODEL" <<'PY'
+import json, sys
+out, model = sys.argv[1], sys.argv[2]
+json.dump({"base": "http://127.0.0.1:9", "model": model, "time": "t",
+           "results": [
+               {"label": "decode_short", "status": 200, "decode_tps": 70.0},
+               {"label": "prefill_decode_32k", "status": 200,
+                "decode_tps": 88.0, "prefill_tps": 4000.0, "ttft_s": 1.2,
+                "prompt_tokens": 30000, "out_tokens": 64},
+               {"label": "concurrency_2", "status": 200, "decode_tps": 77.0},
+           ]}, open(out, "w"))
+PY
+exit 0
+"""
+
 
 class TestRunnerIntegration(unittest.TestCase):
     def setUp(self):
@@ -252,6 +272,29 @@ class TestRunnerIntegration(unittest.TestCase):
         finally:
             holder.kill()
             holder.wait()
+
+    def test_perf_only_writes_speed_record_without_benchmark(self):
+        fake_py = self.root / "fake-python"
+        fake_py.write_text(FAKE_PERF_PY)
+        fake_py.chmod(0o755)
+        result = self._run("fake-model", "--perf-only",
+                           extra_env={"CODERANK_PYTHON": str(fake_py)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = [path for path in (self.root / "records").glob("*fake-model.json")
+                   if not path.name.endswith("-bench.json")
+                   and not path.name.endswith("-perf.json")]
+        self.assertEqual(len(records), 1)
+        record = json.loads(records[0].read_text())
+        self.assertEqual(record["suite"], "perf")
+        self.assertEqual(record["bench"], {})
+        labels = [item["label"] for item in record["perf"]["results"]]
+        self.assertIn("prefill_decode_32k", labels)
+        # no benchmark sidecar was produced — benchlocal was never called
+        self.assertEqual(
+            list((self.root / "records").glob("*-bench.json")), [])
+        # state.json pid was cleared on exit
+        state = json.loads((self.root / "state.json").read_text())
+        self.assertEqual(state.get("pid"), 0)
 
 
 if __name__ == "__main__":

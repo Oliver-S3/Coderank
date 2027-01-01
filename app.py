@@ -51,11 +51,35 @@ def runs_label(model: str, brief: bool = True) -> str:
     return mm.identity(model, MODEL_META, brief=brief)
 
 
+def set_archived(alias: str, archive: bool) -> None:
+    """Archive/restore one alias in model_meta.json (records are kept).
+
+    Mirrors `tools/model_meta.py set <alias> --archive/--unarchive`;
+    archiving does not mark the entry manual, so probes keep working.
+    """
+    meta = mm.load_meta()
+    entry = meta["models"].setdefault(alias, {})
+    if archive:
+        entry["archived"] = True
+        entry["archived_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    else:
+        entry.pop("archived", None)
+        entry.pop("archived_at", None)
+    mm.save_meta(meta)
+
+
 @st.cache_data(ttl=60, show_spinner=False)
-def dashboard_png() -> bytes:
-    """One-PNG dashboard of intelligence, speed, and per-pack scores."""
-    return render_dashboard.render_bytes()
+def dashboard_png(machine: str = "All machines", top_n: int | None = None,
+                  include_archived: bool = False) -> bytes:
+    """One-PNG dashboard of intelligence, speed, and per-pack scores.
+
+    Honours the same filter bar as the ranking tabs.
+    """
+    return render_dashboard.render_bytes(
+        machine=None if machine == "All machines" else machine,
+        top_n=top_n, include_archived=include_archived)
 STATE = ROOT / "state.json"
+PREFS = ROOT / "prefs.json"          # local UI prefs (not committed)
 RUNNER = ROOT / "coderank.sh"
 STATUS_API = "http://127.0.0.1:8503/status"
 
@@ -98,6 +122,24 @@ def load_state():
 
 def save_state(data):
     json.dump(data, open(STATE, "w"))
+
+
+def load_prefs():
+    """Small local UI preferences (e.g. the Show/Top-N choice), kept across
+    page reloads and new Streamlit sessions."""
+    try:
+        data = json.load(open(PREFS))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_prefs(**changes):
+    data = load_prefs()
+    data.update(changes)
+    tmp = PREFS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(PREFS)
 
 
 def pid_alive(pid):
@@ -314,7 +356,8 @@ def start_run(model, args, endpoint, api_key, label):
     for _ in range(20):
         time.sleep(0.05)
         current = load_state()
-        if current.get("pid") == process.pid and current.get("journal"):
+        if current.get("pid") == process.pid and (
+                current.get("journal") or current.get("suite")):
             return None
     save_state({
         "pid": process.pid,
@@ -335,6 +378,8 @@ def build_args(suite, thinking, pack=None, aider_tries=0, passes=1):
         args += ["--full"]
     elif suite == "reasoning":
         args += ["--reasoning-packs"]
+    elif suite == "speed":
+        args += ["--perf-only"]
     elif suite in cd.BUNDLE_SUITES:
         args += ["--suite", suite]
     elif suite in cd.ALL_PACKS:
@@ -350,6 +395,8 @@ def build_args(suite, thinking, pack=None, aider_tries=0, passes=1):
         args += ["--pack", pack]
         if pack in cd.SANDBOXED_PACKS:
             args += ["--enable-sandboxed-packs"]
+    if suite == "speed":
+        return args
     if thinking == "force on":
         args += ["--enable-thinking"]
     elif thinking == "force off":
@@ -462,7 +509,7 @@ with st.sidebar:
     with st.expander("💾 Saved targets", expanded=False):
         target_name = st.text_input(
             "Save current target as", key="target_name",
-            placeholder="e.g. spark-1 · qwen38",
+            placeholder="e.g. gpu-box-1 · qwen38",
         )
         if st.button("Save target", key="save_target"):
             try:
@@ -485,7 +532,7 @@ with st.sidebar:
     suite = st.selectbox(
         "Suite",
         ["quick", "medium", "full", "reasoning", "coding-agent",
-         "coding-quick", "aider-polyglot-30", "recon-app-11",
+         "coding-quick", "speed", "aider-polyglot-30", "recon-app-11",
          "security-injection-14", "custom"],
     )
     with st.expander("What each suite runs"):
@@ -532,13 +579,18 @@ with st.sidebar:
 
     args = build_args(suite, thinking, pack, aider_tries, passes)
     label = suite if suite != "custom" else f"pack:{pack}"
-    suite_packs = (cd.bundle_packs(suite)
-                   or cd.PACK_SETS.get(suite, ())
-                   or ((pack,) if pack else ()))
-    run_help = ("Runs the selected suite: " + ", ".join(suite_packs)
-                + ". Sandboxed packs need the Docker verifier images.")
-    if passes > 1:
-        run_help += f" · {int(passes)} passes per scenario"
+    if suite == "speed":
+        run_help = ("Runs only the 32K speed probe (baseline_api.py) — no "
+                    "benchmark packs. Updates the Speed ranking, the History "
+                    "speed line and the dashboard PNG (~1–3 min).")
+    else:
+        suite_packs = (cd.bundle_packs(suite)
+                       or cd.PACK_SETS.get(suite, ())
+                       or ((pack,) if pack else ()))
+        run_help = ("Runs the selected suite: " + ", ".join(suite_packs)
+                    + ". Sandboxed packs need the Docker verifier images.")
+        if passes > 1:
+            run_help += f" · {int(passes)} passes per scenario"
     render_run_button(model, args, endpoint, api_key, label, run_help, running)
 
     st.divider()
@@ -600,11 +652,61 @@ with st.sidebar:
         st.caption("No incomplete bundles to resume.")
 
     st.divider()
+    st.subheader("Ranking filters")
+    st.caption("Machine = reverse-DNS hostname of each alias's LiteLLM "
+               "`api_base` (manual `machine` in model_meta.json wins). "
+               "Archived models keep their records but leave the current "
+               "rankings — see the 🗄️ Archived tab.")
+    machine_options = ["All machines"] + sorted({
+        mm.machine_for(model, MODEL_META) for model in known_models})
+    filter_machine = st.selectbox(
+        "Machine", machine_options, key="filter_machine")
+    filter_include_archived = st.checkbox(
+        "Include archived", value=False, key="filter_include_archived")
+    show_options = ["All", "Top 5", "Top 10", "Top 15", "Top 20"]
+    if "filter_top" not in st.session_state:
+        saved_show = load_prefs().get("filter_top", "All")
+        st.session_state["filter_top"] = (
+            saved_show if saved_show in show_options else "All")
+
+    def _remember_show():
+        save_prefs(filter_top=st.session_state.get("filter_top", "All"))
+
+    filter_top_label = st.selectbox(
+        "Show", show_options, key="filter_top", on_change=_remember_show,
+        help="How many ranked rows to show. This choice is remembered across "
+             "reloads in prefs.json.")
+    filter_top_n = None if filter_top_label == "All" else int(
+        filter_top_label.split()[1])
+
+    st.divider()
+    st.subheader("Archive a model")
+    if st.session_state.get("archive_note"):
+        st.info(st.session_state.pop("archive_note"))
+    archive_candidates = sorted(set(known_models)
+                                | set(MODEL_META.get("models", {})))
+    if archive_candidates:
+        archive_model = st.selectbox(
+            "Alias", archive_candidates, key="archive_model")
+        archived_now = mm.is_archived(archive_model, MODEL_META)
+        st.caption(("🗄️ Currently archived"
+                    if archived_now else "● Currently ranked"))
+        if st.button("↩ Restore to rankings" if archived_now
+                     else "🗄️ Archive model", width="stretch"):
+            set_archived(archive_model, not archived_now)
+            st.session_state["archive_note"] = (
+                f"{archive_model} {'archived' if not archived_now else 'restored'}"
+                + " — records kept, History/Run detail unaffected.")
+            st.rerun(scope="app")
+
+    st.divider()
     st.subheader("Dashboard image")
-    st.caption("One PNG: intelligence, speed, and per-pack scores.")
+    st.caption("One PNG: intelligence, speed, and per-pack scores — "
+               "rendered with the filters above.")
     st.download_button(
         "⬇ Download dashboard PNG",
-        data=dashboard_png(),
+        data=dashboard_png(filter_machine, filter_top_n,
+                           filter_include_archived),
         file_name="coderank-dashboard.png",
         mime="image/png",
     )
@@ -651,7 +753,10 @@ def _status_body():
             f"{passed}/{total}" if passed is not None and total else "—",
         )
         columns[4].metric("Current pack", current.get("current_pack") or "—")
-        logs = sorted(RECORDS.glob("*-bench.log"), key=lambda path: path.stat().st_mtime)
+        logs = sorted(
+            list(RECORDS.glob("*-bench.log"))
+            + list(RECORDS.glob("*-perf.log")),
+            key=lambda path: path.stat().st_mtime)
         if logs:
             st.code("\n".join(logs[-1].read_text(errors="replace").splitlines()[-10:]))
     else:
@@ -684,6 +789,12 @@ def _status_body():
                 st.caption("⚠ " + "; ".join(bits))
         else:
             st.caption("idle")
+        last_perf = data.get("last_perf")
+        if last_perf:
+            st.caption(
+                f"last speed probe: {last_perf.get('model')} — decode "
+                f"{fmt_tps(last_perf.get('decode_tps'))} · "
+                f"{str(last_perf.get('ts') or '')[:16].replace('T', ' ')}")
         notes = []
         if data.get("failed_runs"):
             notes.append(f"{data['failed_runs']} failed run(s) hidden")
@@ -718,7 +829,10 @@ def live_status_running():
 st.title("🧭 Coderank — coding capability + speed")
 st.caption("Capability = latest pack pass rates. Speed = latest 32K prefill/decode probe. "
            "Both rank models against each other.")
-live_status_running() if running else _status_body()
+if running:
+    live_status_running()
+else:
+    _status_body()
 st.divider()
 
 if st.session_state.get("show_help"):
@@ -756,7 +870,8 @@ if interrupted:
         st.caption("Deleting removes the .partial.jsonl journals (and orphaned "
                    ".log/.bench.json side files); merged records are never touched.")
 
-failed_runs = [record for record in records if cd.is_failed(record)] + recovered_bundles
+failed_runs = [record for record in records
+               if cd.is_failed(record) and not cd.is_perf_only(record)] + recovered_bundles
 if failed_runs:
     with st.expander(f"❌ Failed / incomplete runs ({len(failed_runs)}) — not ranked"):
         rows = []
@@ -862,6 +977,41 @@ if failed_runs:
 # older coderank_data implementation.
 capability, speed = analytics_cached((_records_sig, cd.CODERANK_VERSION))
 coding = cd.coding_rank(records, capability)
+
+# ---------------- global ranking filters (sidebar) ----------------
+# Keep unfiltered copies for the Archived tab; the ranking tabs and the
+# PNG use the filtered, re-ranked rows below. History / Run detail always
+# show every record — archiving never deletes data.
+all_capability, all_coding, all_speed = capability, coding, speed
+
+
+def _row_visible(model: str, include_archived: bool) -> bool:
+    if not include_archived and mm.is_archived(model, MODEL_META):
+        return False
+    return (filter_machine == "All machines"
+            or mm.machine_for(model, MODEL_META) == filter_machine)
+
+
+def _filter_rows(rows: list[dict]) -> list[dict]:
+    shown = [dict(row) for row in rows
+             if _row_visible(row["model"], filter_include_archived)]
+    if len(shown) != len(rows):
+        # Renumber the rows that carried a rank (official-coverage rows in
+        # capability/coding, every decoded row in speed) within the filtered
+        # subset, in score order, so "#3" never means "global #7".
+        rank = 0
+        for row in shown:
+            if row.get("rank") is not None:
+                rank += 1
+                row["rank"] = rank
+    if filter_top_n:
+        shown = shown[:filter_top_n]
+    return shown
+
+
+capability = {**capability, "rows": _filter_rows(capability["rows"])}
+coding = {**coding, "rows": _filter_rows(coding["rows"])}
+speed = {**speed, "rows": _filter_rows(speed["rows"])}
 
 with st.expander("🏷️ What each alias actually runs (checkpoint · quant)"):
     if st.button("🔎 Probe serving endpoints now"):
@@ -1081,9 +1231,9 @@ if capability["rows"]:
     st.divider()
 
 # ---------------- rankings ----------------
-tab_intel, tab_coding, tab_capability, tab_speed, tab_history, tab_detail = st.tabs(
+tab_intel, tab_coding, tab_capability, tab_speed, tab_history, tab_archived, tab_detail = st.tabs(
     ["🧠 Intelligence", "🎯 Coding-agent ranking", "🏆 Capability ranking",
-     "⚡ Speed ranking", "📈 History", "🔍 Run detail"]
+     "⚡ Speed ranking", "📈 History", "🗄️ Archived", "🔍 Run detail"]
 )
 
 with tab_intel:
@@ -1374,8 +1524,12 @@ with tab_history:
               if digest == latest_digest]
              if same_digest and latest_digest else list(scored))
     hidden = len(scored) - len(shown)
+    # Speed-only probes carry no benchmark digest, so they are comparable
+    # across eras and are plotted even when digest filtering is on.
+    perf_only = [record for record in records if cd.is_perf_only(record)]
     history_rows = []
-    for record in shown:
+    for record in sorted(shown + perf_only,
+                         key=lambda rec: str(rec.get("ts") or "")):
         rates = [rate for rate in cd.bench_scores(record.get("bench")).values()
                  if rate is not None]
         metrics = cd.perf_metrics(record.get("perf"))
@@ -1411,13 +1565,105 @@ with tab_history:
         if latest_digest:
             hidden_note = (f", hiding {hidden} under other digests"
                            if hidden else "")
+            perf_note = (f" · plus {len(perf_only)} speed-only probe(s)"
+                         if perf_only else "")
             st.caption(
                 f"Benchmark digest {latest_digest[:12]}… · showing "
-                f"{len(shown)} run(s){hidden_note}. Uncheck the box to compare "
-                "mixed eras.")
+                f"{len(shown)} run(s){hidden_note}{perf_note}. Uncheck the "
+                "box to compare mixed eras.")
     else:
         st.info("No scored runs yet for this digest." if hidden
                 else "No scored runs yet.")
+
+with tab_archived:
+    st.subheader("Archived models — retired, not forgotten")
+    st.caption("Archived aliases (model_meta.json: `\"archived\": true`) drop "
+               "out of the current rankings and the PNG, but every record "
+               "stays in History and Run detail. The machine filter above "
+               "still applies; Top-N and 'Include archived' do not.")
+    arch_cap = {row["model"]: row for row in all_capability["rows"]}
+    arch_coding = {row["model"]: row for row in all_coding["rows"]}
+    arch_speed = {row["model"]: row for row in all_speed["rows"]}
+
+    def _archived(row: dict) -> bool:
+        return (mm.is_archived(row["model"], MODEL_META)
+                and (filter_machine == "All machines"
+                     or mm.machine_for(row["model"], MODEL_META) == filter_machine))
+
+    archived_names = sorted({m for m in (*arch_cap, *arch_coding, *arch_speed)
+                             if _archived({"model": m})})
+    if not archived_names:
+        st.info("Nothing archived yet — use **Archive a model** in the sidebar.")
+    else:
+        metric = st.radio(
+            "Score", ["Coding-agent composite", "Capability average",
+                      "Speed (decode 32K)"],
+            horizontal=True, label_visibility="collapsed", key="arch_metric")
+        series = []
+        for model in archived_names:
+            if metric == "Coding-agent composite":
+                row = arch_coding.get(model)
+                if not row:
+                    continue
+                score = row["est_coding"] if not row.get("official") else row["coding"]
+                axis_title = "Coding-agent composite (%)"
+            elif metric == "Capability average":
+                row = arch_cap.get(model)
+                if not row:
+                    continue
+                score = row["est_avg"] if not row.get("official") else row["avg"]
+                axis_title = "Average pack pass rate (%)"
+            else:
+                row = arch_speed.get(model)
+                if not row or row.get("decode_32k") is None:
+                    continue
+                score = row["decode_32k"]
+                axis_title = "Decode t/s @ 32K"
+            series.append({"Model": model, "Score": round(score, 1)})
+        if series:
+            data = pd.DataFrame(series).sort_values(
+                ["Score", "Model"], ascending=[False, True]).reset_index(drop=True)
+            axis = alt.Axis(title=None, labelFontSize=12, labelLimit=0,
+                            labelOverlap=False)
+            base = alt.Chart(data).encode(
+                y=alt.Y("Model:N", sort=data["Model"].tolist(), axis=axis),
+                x=alt.X("Score:Q", title=axis_title,
+                        scale=alt.Scale(domain=[0, data["Score"].max() * 1.18])),
+                tooltip=[alt.Tooltip("Model:N"),
+                         alt.Tooltip("Score:Q", format=".1f")])
+            st.altair_chart(
+                (base.mark_bar(cornerRadiusTopRight=3, cornerRadiusBottomRight=3)
+                 + base.mark_text(align="left", dx=4, fontSize=11)
+                 .encode(text=alt.Text("Score:Q", format=".1f")))
+                .properties(height=max(220, 34 * len(series))),
+                width="stretch")
+        else:
+            st.info("Archived models exist, but none have this metric.")
+        st.dataframe(pd.DataFrame([
+            {
+                "Model": model,
+                "Machine": mm.machine_for(model, MODEL_META),
+                "Archived": (MODEL_META["models"].get(model) or {}).get(
+                    "archived_at", "—"),
+                "Capability %": (round(arch_cap[model]["avg"], 1)
+                                 if model in arch_cap else None),
+                "Coding %": (round(arch_coding[model]["coding"], 1)
+                             if model in arch_coding else None),
+                "Decode 32K (t/s)": (round(arch_speed[model]["decode_32k"], 1)
+                                     if model in arch_speed
+                                     and arch_speed[model].get("decode_32k") is not None
+                                     else None),
+                "Last run": (arch_cap[model].get("last_ts")
+                             if model in arch_cap else None),
+            } for model in archived_names
+        ]), width="stretch", hide_index=True)
+        st.write("**Restore an alias to the current rankings**")
+        for model in archived_names:
+            if st.button(f"↩ Restore {model}", key=f"restore_{model}",
+                         width="stretch"):
+                set_archived(model, False)
+                st.session_state["archive_note"] = f"{model} restored."
+                st.rerun(scope="app")
 
 with tab_detail:
     all_models = sorted({record["model"] for record in records})
@@ -1428,6 +1674,12 @@ with tab_detail:
     def run_status(record):
         partial = cd.partial_packs(record)
         limited = cd.budget_limited_packs(record)
+        if cd.is_perf_only(record):
+            metrics = cd.perf_metrics(record.get("perf"))
+            decode = metrics.get("decode@prefill_decode_32k",
+                                 metrics.get("decode@decode_short"))
+            return (f"speed probe — {decode:.1f} t/s @ 32K"
+                    if decode is not None else "speed probe")
         if cd.is_scored(record):
             parts = []
             for item in limited:
