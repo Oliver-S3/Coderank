@@ -439,6 +439,17 @@ class TestSpeed(unittest.TestCase):
         rows = cd.speed_table(records)["rows"]
         self.assertEqual(rows[0]["decode_32k"], 90)
 
+    def test_probe_versions_are_mixed_by_latest_perf(self):
+        # The chart intentionally mixes v2 and v3; the latest perf probe wins.
+        old = make_record("a", "t1", [("p", 1, 1)],
+                          perf=perf_block(decode=50))
+        new = make_record("a", "t2", [("p", 1, 1)],
+                          perf=perf_block(decode=90))
+        new["perf"]["probe_version"] = "v3"
+        rows = cd.speed_table([old, new])["rows"]
+        self.assertEqual(rows[0]["decode_32k"], 90)
+        self.assertEqual(rows[0]["last_ts"], "t2")
+
     def test_no_perf_omitted(self):
         records = [make_record("a", "t1", [("p", 1, 1)])]
         self.assertEqual(cd.speed_table(records)["rows"], [])

@@ -760,9 +760,9 @@ def suite_help_text() -> str:
         " · sequential bundle (~25-30 min)"
     )
     lines.append(
-        "**speed** — baseline_api.py only (32K prefill/decode + 2-stream, no "
-        "benchmark packs; ~1–3 min) · updates the Speed ranking, History speed "
-        "line and dashboard PNG"
+        "**speed** — baseline_api.py only (v3 32K coding-context decode, 512 "
+        "tokens, median of 3, + 2-stream; no benchmark packs; ~1–3 min) · "
+        "updates the Speed ranking, History speed line and dashboard PNG"
     )
     lines.append("**custom** — one pack from the full list below")
     return "  \n".join(lines)

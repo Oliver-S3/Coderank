@@ -5,7 +5,7 @@ Run: streamlit run app.py --server.port 8502 --server.address 0.0.0.0
 
 Two rankings, both live from the latest results:
   capability — latest pack pass rate per model, averaged
-  speed      — latest perf probe (32K decode/prefill/TTFT + 2 streams)
+  speed      — latest perf probe (v3 32K decode/prefill/TTFT + 2 streams)
 """
 import html
 import importlib
@@ -580,9 +580,10 @@ with st.sidebar:
     args = build_args(suite, thinking, pack, aider_tries, passes)
     label = suite if suite != "custom" else f"pack:{pack}"
     if suite == "speed":
-        run_help = ("Runs only the 32K speed probe (baseline_api.py) — no "
-                    "benchmark packs. Updates the Speed ranking, the History "
-                    "speed line and the dashboard PNG (~1–3 min).")
+        run_help = ("Runs only the v3 32K speed probe (baseline_api.py; "
+                    "coding context, 512 tokens, median of 3) — no benchmark "
+                    "packs. Updates the Speed ranking, the History speed line "
+                    "and the dashboard PNG (~1–3 min).")
     else:
         suite_packs = (cd.bundle_packs(suite)
                        or cd.PACK_SETS.get(suite, ())
@@ -1078,7 +1079,7 @@ if capability["rows"]:
             "security-injection-14: ☠️ Injection-susceptible, ⚠️ "
             "Instruction-following concern, Clean, or Incomplete. A caution "
             "flag only; it never changes a rank.\n"
-            "- **Speed rank / Decode 32K** — latest 32K decode probe."
+            "- **Speed rank / Decode 32K** — latest 32K decode probe (v3 median of 3)."
         )
     if cap_row.get("rank") is not None:
         cap_label = f"#{cap_row['rank']} of {scorecard['cap_total']}"
